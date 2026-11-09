@@ -1,70 +1,73 @@
-# Predicting Marine Litter Accumulation on Northeast Atlantic Beaches
+# Marine Litter on Northeast Atlantic Beaches (CS1090A, Group 49)
 
-CS1090A (Harvard, Fall 2026) group project. Canvas project group `[GROUP NUMBER]`.
+**Team:** Mary Guan, Tess Straw, Thara Noel
 
-**Question (revised in Milestone 2).** For OSPAR reference beaches, using only information available before a survey, how accurately can we predict `log(1 + total litter items)` on a beach's next standard 100 m survey? Can a model beat the beach's own historical median on later, held-out survey years?
+**Question:** Can we predict how much litter will be found on a beach's *next* survey, using only what we knew before that survey? And can we do better than just guessing "the same as this beach usually has"?
 
-**Data.** OSPAR Beach Litter database, public export: <https://beachlitter.ospar.org/survey/export>. One row = one survey of a fixed 100 m beach section, with counts for about 120 litter item types.
+**Data:** OSPAR Beach Litter surveys, 2001-2020, from <https://beachlitter.ospar.org/survey/export>. Volunteers walk the same 100 m stretch of a beach about 4 times a year and count every piece of litter by type.
+- **1 row = 1 survey** (one beach, one date).
+- Raw data: 4,313 surveys × 168 columns from 209 beaches in 13 countries (3.9 MB).
+- After cleaning: 4,307 surveys × 42 columns.
 
-## Repository layout
+---
 
-```
-.
-├── notebooks/
-│   └── MS2_data_wrangling.ipynb   # Milestone 2: get, understand and clean the data, plus feasibility checks
-├── scripts/
-│   └── download_ospar.py          # downloads one CSV per survey year into data/raw/
-├── src/ospar_litter/
-│   ├── config.py                  # column rules (sub-codes, pollutants, material groups, seasons)
-│   ├── load.py                    # read and combine raw exports
-│   ├── clean.py                   # cleaning and target construction
-│   └── features.py                # leak-free lag features and naive baselines
-├── tests/test_pipeline.py         # unit tests (cleaning rules, no leakage, downloader)
-├── data/
-│   ├── raw/                       # OSPAR exports (git-ignored: they contain personal data)
-│   └── processed/                 # outputs of the notebook
-└── reports/figures/               # figures saved by the notebook (for the slides)
-```
+## What's in this folder
 
-## Setup
-
-```bash
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-## Getting the data
-
-```bash
-python scripts/download_ospar.py --years 2001-2025
-```
-
-The script reads the export form on the OSPAR portal, submits it once per survey year, and saves `data/raw/ospar_<year>.csv`. Years already on disk are skipped (use `--overwrite` to download them again).
-
-The script could not be tested against the live site while it was written, so the first run may need a small fix. If it fails:
-
-1. Run `python scripts/download_ospar.py --inspect` to print the form's fields. Check that the year field was detected.
-2. Or open the export page, press F12 → **Network**, click export, copy the request URL, and run
-   `python scripts/download_ospar.py --url-template "<that URL with {year} in place of the year>"`.
-3. As a fallback, export by hand from the portal and save each file as `data/raw/ospar_<year>.csv`. Any CSV in `data/raw/` is loaded, and overlapping files are de-duplicated on `Survey ID`.
-
-## Running
-
-```bash
-jupyter notebook notebooks/MS2_data_wrangling.ipynb   # Kernel → Restart & Run All
-pytest -q                                             # 4 tests
-```
-
-The notebook writes `data/processed/surveys_clean.csv` (one row per survey), `survey_items_clean.csv` (item counts) and `model_table.csv` (surveys with lag features).
-
-## Key cleaning decisions (details in the notebook)
-
-| Issue | Decision |
+| Folder / file | What it is |
 |---|---|
-| Volunteer names and e-mails in the export | Dropped first. Raw files are git-ignored |
-| No total column; newer sub-codes (e.g. 610/620) repeat their parent item | Target = sum of base item codes only. If a parent < sum of its sub-codes, the sub-code sum is used |
-| Wax/pollutant columns are fractional, with a `-99` placeholder | Excluded from the total. `-99` → missing |
-| Extremely skewed totals; some surveys scaled up from transects (SE, DK) | Kept, flagged `extrapolated`. Target is `log1p(total)` and results are reported with and without them |
-| Same-survey item counts, pellets, remarks | Leak the target. Only lagged values are used as features |
-| Coordinates as free text in several formats | Parsed to decimal degrees. Gaps filled from the same beach |
-| Repeated surveys of the same beach | Time-based split by survey year |
+| `notebooks/MS2_Group49_data_wrangling.ipynb` | **The main notebook for MS2.** Start here. |
+| `data/raw/` | The 20 yearly CSV files exactly as downloaded (not uploaded to GitHub, see below) |
+| `data/processed/` | Clean tables the notebook saves (`df_all_clean.csv`, `df_model.csv`) |
+| `src/ospar_litter/` | Helper code the notebook uses (loading, cleaning, features) |
+| `scripts/download_ospar.py` | Downloads the yearly CSVs from the OSPAR website automatically |
+| `reports/figures/` | All plots, saved as PNG (used in the slides) |
+| `tests/` | Small automatic checks that the cleaning works |
+
+## How to run it
+
+```bash
+pip install -r requirements.txt
+jupyter notebook notebooks/MS2_Group49_data_wrangling.ipynb
+```
+Then choose **Kernel → Restart & Run All**. It takes under a minute.
+
+To re-download the data instead of using the files in `data/raw/`:
+```bash
+python scripts/download_ospar.py --years 2001-2020
+```
+(If the download script fails, export each year by hand from the OSPAR site and save it as `data/raw/ospar_<year>.csv`.)
+
+---
+
+## What we found while cleaning (plain-English version)
+
+1. **There is no "total litter" column.** We add up the item columns ourselves. Since 2016-2018 some items are split into sub-types (e.g. "food containers" = plastic + foam). The parent column already includes the sub-types, so we only count the parent. Otherwise we would count the same items twice.
+2. **The survey form changed in 2010.** Before 2010, about a third of the items (mostly rope and plastic pieces) were recorded in columns called `Survey: Old_*`. They look like junk columns, but they are real counts. If we skip them, the totals before 2010 are too low.
+3. **Early dates are fake.** Before about 2012, most surveys are dated "the 1st of the month". Only the month is real. We flag these as `date_approx`.
+4. **A few huge numbers.** Most surveys find about 260 items, but one Swedish beach has over 200,000. Those volunteers counted a small strip and multiplied up to 100 m. We keep these surveys, flag them as `extrapolated`, and use log(1 + items) so they don't dominate.
+5. **Duplicates.** 6 surveys were exact copies of an earlier survey of the same beach (all ~120 counts identical), so we removed them.
+6. **Missing values.** No litter count is missing. The "were plastic pellets seen?" field is blank for 57% of surveys, mostly in certain years and countries, so we don't fill it in. We flag it instead. 10 beaches have unreadable coordinates, which we also flag.
+7. **Don't cheat (leakage).** To predict a survey, we may only use *earlier* surveys of the same beach. The current survey's item counts add up to the answer, so they can never be used as inputs.
+
+## What the first quick models showed
+
+- **A beach's own history is the best clue.** The litter count correlates about 0.7 with the beach's past counts, but 0.15 or less with location, month or year.
+- We trained on 2001-2016 and tested on 2017-2020:
+
+  | Prediction method | Average error (log scale, lower is better) |
+  |---|---|
+  | Same number for every beach | 1.23 |
+  | Same as the beach's last survey | 0.84 |
+  | Beach's usual (median) amount | 0.79 |
+  | Simple linear regression | **0.71** |
+
+- **k-means found 3 beach types:**
+  1. fishing/plastic-heavy beaches (most beaches, North Sea);
+  2. sanitary/paper-heavy beaches (Iberian coast, the most litter);
+  3. glass/metal-heavy beaches (Celtic Seas, the least litter).
+
+## Next (Milestone 3)
+More exploratory plots, then better models (ridge/lasso, random forest, gradient boosting). We split by year: train on 2001-2014, tune on 2015-2016, test on 2017-2020. Then we check which regions, seasons and beach types are hardest to predict.
+
+## Note on privacy
+The raw OSPAR files contain volunteers' names and e-mails. `.gitignore` keeps `data/raw/` and `data/processed/` off GitHub. Anyone cloning the repo must put the CSVs in `data/raw/` themselves (or run the download script).

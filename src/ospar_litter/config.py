@@ -48,9 +48,24 @@ SUBCODE_PARENT = {
 # separate features and excluded from the item total.
 POLLUTANT_CODES = {108, 109, 110, 111}
 
-# "Survey: Old_*" (codes 200-210): legacy fields from an earlier protocol,
-# almost always 0. Excluded from the total.
-LEGACY_CODES = set(range(200, 211))
+# "Survey: Old_*" (codes 200-210) are the OLD protocol's item codes. Until
+# 2009 many countries recorded rope and plastic pieces here instead of in the
+# modern codes (31, 32, 46, 117), so about a third of all items before 2010
+# sit in these columns. They are real litter counts and must be in the total.
+# Old code -> material group.
+LEGACY_ITEM_GROUPS = {
+    200: "plastic",   # rope, small
+    201: "plastic",   # rope, large
+    202: "plastic",   # plastic pieces
+    203: "plastic",   # gloves
+    204: "paper",     # cartons
+    205: "metal",     # oil drums, new
+    206: "metal",     # oil drums, old
+    210: "cloth",     # cloth rope
+}
+# Human (207) and animal (208) faeces are not litter items: excluded.
+LEGACY_EXCLUDED = {207, 208}
+LEGACY_CODES = set(LEGACY_ITEM_GROUPS) | LEGACY_EXCLUDED
 
 PELLETS_COL = "Survey: Pellets [998]"   # Yes/No: were plastic pellets seen
 REMARKS_COL = "Survey: Remarks [999]"   # free text written after the survey
@@ -72,6 +87,7 @@ MATERIAL_GROUPS = {
 FISHING_CODES = {
     26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 114, 115, 116,
     71, 80, 87, 95, 119,
+    200, 201, 210,          # old-protocol rope codes
 }
 
 # OSPAR survey periods. A survey year runs from December to November, so a

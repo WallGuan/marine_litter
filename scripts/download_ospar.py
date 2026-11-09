@@ -19,7 +19,7 @@ If it does not work first time:
        --url-template "https://beachlitter.ospar.org/survey/export?year={year}&format=csv"
 
 Usage:
-  python scripts/download_ospar.py --years 2001-2025
+  python scripts/download_ospar.py --years 2001-2020
   python scripts/download_ospar.py --years 2019 2020 --overwrite
   python scripts/download_ospar.py --inspect
 """
@@ -198,7 +198,7 @@ def download_year_template(session, template: str, year: int) -> bytes | None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--years", nargs="+", default=["2001-2025"],
+    ap.add_argument("--years", nargs="+", default=["2001-2020"],
                     help="years or ranges, e.g. 2001-2025 or 2019 2020")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--url-template", help="direct export URL with {year}")

@@ -126,3 +126,17 @@ def test_download_script_against_fake_form(tmp_path, monkeypatch):
     saved = sorted(p.name for p in tmp_path.glob("*.csv"))
     assert saved == ["ospar_2019.csv", "ospar_2020.csv"]
     assert "2020" in (tmp_path / "ospar_2020.csv").read_text()
+
+
+def test_copied_duplicate_survey_is_dropped():
+    raw = pd.DataFrame([
+        _raw_row(1, "A", "01/01/2015", **{"Plastic: Bags [2]": 4, "Plastic: Food [6]": 9}),
+        _raw_row(2, "A", "01/04/2015", **{"Plastic: Bags [2]": 5}),
+        _raw_row(3, "A", "01/07/2016", **{"Plastic: Bags [2]": 4, "Plastic: Food [6]": 9}),  # copy of 1
+        _raw_row(4, "B", "01/07/2016", **{"Plastic: Bags [2]": 4, "Plastic: Food [6]": 9}),  # other beach: keep
+        _raw_row(5, "C", "01/01/2016"), _raw_row(6, "C", "01/04/2016"),                     # two zeros: keep
+    ])
+    clean, items, cat, log = clean_surveys(raw)
+    assert log["copied_duplicate_surveys_dropped"] == 1
+    assert sorted(clean["survey_id"].tolist()) == [1, 2, 4, 5, 6]
+    assert len(items) == len(clean)

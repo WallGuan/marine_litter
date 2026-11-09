@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .config import (
-    FISHING_CODES, LEGACY_CODES, MATERIAL_GROUPS, MONTH_TO_SEASON,
+    FISHING_CODES, LEGACY_EXCLUDED, LEGACY_ITEM_GROUPS, MATERIAL_GROUPS, MONTH_TO_SEASON,
     PELLETS_COL, PERIOD_TO_SEASON, PII_COLS, POLLUTANT_CODES, REMARKS_COL,
     SENTINEL_VALUES, SUBCODE_PARENT,
 )
@@ -33,10 +33,10 @@ def item_catalogue(columns) -> pd.DataFrame:
     """One row per litter column with its material, OSPAR code and role.
 
     role is one of:
-      base      - counted in the survey total
+      base      - counted in the survey total (incl. old-protocol codes 200-210)
       subcode   - split of a parent item (already included in the parent)
       pollutant - wax / other pollutants (not an item count)
-      legacy    - old protocol fields (Survey: Old_*)
+      excluded  - old-protocol faeces codes (207, 208), not litter
       pellets   - Yes/No flag
       remarks   - free text
     """
@@ -55,16 +55,18 @@ def item_catalogue(columns) -> pd.DataFrame:
             role = "subcode"
         elif code in POLLUTANT_CODES:
             role = "pollutant"
-        elif code in LEGACY_CODES:
-            role = "legacy"
-        elif material in MATERIAL_GROUPS:
-            role = "base"
+        elif code in LEGACY_EXCLUDED:
+            role = "excluded"
+        elif code in LEGACY_ITEM_GROUPS or material in MATERIAL_GROUPS:
+            role = "base"          # counted in the total (incl. old-protocol codes)
         else:
             role = "unknown"
         rows.append({
             "column": col, "material": material, "name": m["name"], "code": code,
-            "role": role, "material_group": MATERIAL_GROUPS.get(material),
+            "role": role,
+            "material_group": LEGACY_ITEM_GROUPS.get(code, MATERIAL_GROUPS.get(material)),
             "parent_code": SUBCODE_PARENT.get(code),
+            "old_protocol_code": code in LEGACY_ITEM_GROUPS,
         })
     return pd.DataFrame(rows)
 
@@ -129,7 +131,7 @@ def clean_surveys(raw: pd.DataFrame):
 
     # 2. Item columns -> numbers; sentinel codes -> NaN.
     cat = item_catalogue(df.columns)
-    numeric_cols = cat.loc[cat.role.isin(["base", "subcode", "pollutant", "legacy"]), "column"]
+    numeric_cols = cat.loc[cat.role.isin(["base", "subcode", "pollutant", "excluded"]), "column"]
     items = df[numeric_cols].apply(pd.to_numeric, errors="coerce")
     log["non_numeric_item_cells"] = int((items.isna() & df[numeric_cols].notna()).sum().sum())
     sentinel_mask = items.isin(SENTINEL_VALUES)
@@ -178,6 +180,7 @@ def clean_surveys(raw: pd.DataFrame):
     for c in ["lat", "lon"]:
         out[c] = out[c].fillna(out.groupby("beach_id")[c].transform("median"))
     log["rows_missing_coordinates_after_fill"] = int(out[["lat", "lon"]].isna().any(axis=1).sum())
+    out["coords_missing"] = out[["lat", "lon"]].isna().any(axis=1)   # missing-value flag
 
     out["survey_date"] = pd.to_datetime(df["Survey date"], format="%d/%m/%Y", errors="coerce")
     log["unparseable_dates"] = int(out["survey_date"].isna().sum())
@@ -188,6 +191,9 @@ def clean_surveys(raw: pd.DataFrame):
     out["season"] = out["period"].map(PERIOD_TO_SEASON)
     out["season"] = out["season"].fillna(out["month"].map(MONTH_TO_SEASON))
     out["extra_survey"] = out["period"].eq(-1)
+    # Before ~2012 most surveys are dated the 1st of a month: the real day was
+    # not recorded. Flag them; for these rows only the month is reliable.
+    out["date_approx"] = out["survey_date"].dt.day.eq(1)
 
     out["diverted"] = df["Divert from the predetermined 100 metres?"].str.strip().eq("Yes")
     remarks = df.get(REMARKS_COL, pd.Series("", index=df.index)).fillna("")
@@ -199,7 +205,11 @@ def clean_surveys(raw: pd.DataFrame):
         r"recalculat|multipl|replica|transect|extrapolat", case=False, regex=True)
     out["remark_no_litter"] = remarks.str.contains("no litter", case=False)
     pellets = df.get(PELLETS_COL, pd.Series(np.nan, index=df.index)).str.strip()
-    out["pellets_seen"] = pellets.map({"Yes": 1.0, "No": 0.0})
+    # Values are "Yes", "No", "0" and blank. "0" only appears before 2011, when
+    # the form had a tick box: ticked = "Yes", not ticked = "0". We read "0"
+    # as "No"; blank stays missing.
+    out["pellets_seen"] = pellets.map({"Yes": 1.0, "No": 0.0, "0": 0.0})
+    out["pellets_missing"] = out["pellets_seen"].isna()               # missing-value flag
 
     # Target and composition.
     out["total_items"] = base_counts.sum(axis=1, min_count=1)
@@ -208,6 +218,14 @@ def clean_surveys(raw: pd.DataFrame):
         out[f"n_{group}"] = base_counts[cols].sum(axis=1)
     fishing_cols = base.loc[base.code.isin(FISHING_CODES), "column"]
     out["n_fishing"] = base_counts[fishing_cols].sum(axis=1)
+    old_cols = base.loc[base.old_protocol_code, "column"]
+    out["n_old_codes"] = base_counts[old_cols].sum(axis=1)
+    out["uses_old_codes"] = out["n_old_codes"].gt(0)   # survey recorded with the pre-2010 form
+    # A total of 0 is possible (Arctic beaches, beaches cleaned daily), but a
+    # zero with no remark at all may be an empty form. Flag it.
+    out["suspect_empty"] = out["total_items"].eq(0) & remarks.str.strip().eq("")
+    log["zero_total_surveys"] = int(out["total_items"].eq(0).sum())
+    log["zero_total_without_remark"] = int(out["suspect_empty"].sum())
 
     pol = cat[cat.role == "pollutant"]
     for r in pol.itertuples():
@@ -218,12 +236,21 @@ def clean_surveys(raw: pd.DataFrame):
 
     item_df = base_counts.rename(columns={r.column: f"item_{r.code}" for r in base.itertuples()})
 
-    # 5. Duplicates (same beach surveyed twice on the same day).
-    dup = out.duplicated(["beach_id", "survey_date"], keep=False)
-    log["duplicate_beach_date_rows"] = int(dup.sum())
-
+    # 5. Duplicates.
+    #  a) same beach surveyed twice on the same day
+    log["duplicate_beach_date_rows"] = int(out.duplicated(["beach_id", "survey_date"]).sum())
+    #  b) same beach, different date, but all ~110 item counts identical.
+    #     That is almost impossible by chance, so it is a copy-pasted entry.
+    #     We keep the earlier survey and drop the later copy. (Zero-litter
+    #     surveys are excluded from this check: two empty beaches are legit.)
     order = out.sort_values(["beach_id", "survey_date"]).index
-    out = out.loc[order].reset_index(drop=True)
-    item_df = item_df.loc[order].reset_index(drop=True)
+    out = out.loc[order]
+    item_df = item_df.loc[order]
+    key = item_df.copy()
+    key["beach_id"] = out["beach_id"].values
+    copy_dup = key.duplicated(keep="first") & out["total_items"].gt(0).values
+    log["copied_duplicate_surveys_dropped"] = int(copy_dup.sum())
+    out = out.loc[~copy_dup.values].reset_index(drop=True)
+    item_df = item_df.loc[~copy_dup.values].reset_index(drop=True)
     log["rows_clean"] = len(out)
     return out, item_df, cat, log
