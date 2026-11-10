@@ -7,7 +7,7 @@
 **Data:** OSPAR Beach Litter surveys, 2001-2020, from <https://beachlitter.ospar.org/survey/export>. Volunteers walk the same 100 m stretch of a beach about 4 times a year and count every piece of litter by type.
 - **1 row = 1 survey** (one beach, one date).
 - Raw data: 4,313 surveys × 168 columns from 209 beaches in 13 countries (3.9 MB).
-- After cleaning: 4,307 surveys × 42 columns.
+- After cleaning: 4,307 surveys × 40 columns.
 
 ---
 
