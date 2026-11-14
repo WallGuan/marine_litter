@@ -1,0 +1,11 @@
+# Raw OSPAR exports contain volunteers' names and e-mail addresses: never commit them.
+data/raw/*
+!data/raw/.gitkeep
+
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
