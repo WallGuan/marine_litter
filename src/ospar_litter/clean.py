@@ -9,6 +9,7 @@ import re
 import numpy as np
 import pandas as pd
 
+from .items import fishing_columns, standardise_items
 from .config import (
     FISHING_CODES, LEGACY_EXCLUDED, LEGACY_ITEM_GROUPS, MATERIAL_GROUPS, MONTH_TO_SEASON,
     PELLETS_COL, PERIOD_TO_SEASON, PII_COLS, POLLUTANT_CODES, REMARKS_COL,
@@ -205,10 +206,9 @@ def clean_surveys(raw: pd.DataFrame):
         r"recalculat|multipl|replica|transect|extrapolat", case=False, regex=True)
     out["remark_no_litter"] = remarks.str.contains("no litter", case=False)
     pellets = df.get(PELLETS_COL, pd.Series(np.nan, index=df.index)).str.strip()
-    # Values are "Yes", "No", "0" and blank. "0" only appears before 2011, when
-    # the form had a tick box: ticked = "Yes", not ticked = "0". We read "0"
-    # as "No"; blank stays missing.
-    out["pellets_seen"] = pellets.map({"Yes": 1.0, "No": 0.0, "0": 0.0})
+    # Values are "Yes", "No", "0" and blank. "0" only appears before 2011 (an
+    # unticked box: "no pellets" or "not checked"), so it is treated as blank.
+    out["pellets_seen"] = pellets.map({"Yes": 1.0, "No": 0.0})
     out["pellets_missing"] = out["pellets_seen"].isna()               # missing-value flag
 
     # Target and composition.
@@ -252,5 +252,11 @@ def clean_surveys(raw: pd.DataFrame):
     log["copied_duplicate_surveys_dropped"] = int(copy_dup.sum())
     out = out.loc[~copy_dup.values].reset_index(drop=True)
     item_df = item_df.loc[~copy_dup.values].reset_index(drop=True)
+
+    # 6. One set of item names for all years: merge pre-2010 codes into the
+    #    modern ones (old plastic pieces split by size) and use readable names.
+    item_df, out["pieces_imputed"] = standardise_items(item_df, out, cat)
+    out["n_fishing"] = item_df[fishing_columns(cat)].sum(axis=1)
+    log["surveys_with_imputed_piece_sizes"] = int(out["pieces_imputed"].sum())
     log["rows_clean"] = len(out)
     return out, item_df, cat, log

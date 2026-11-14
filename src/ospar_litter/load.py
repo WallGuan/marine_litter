@@ -27,8 +27,8 @@ def load_raw(raw_dir: Path = RAW_DIR) -> pd.DataFrame:
     files = raw_files(raw_dir)
     if not files:
         raise FileNotFoundError(
-            f"No CSV files in {raw_dir}. Run scripts/download_ospar.py or "
-            "export from the OSPAR portal by hand and save the files there."
+            f"No CSV files in {raw_dir}. Download each survey year manually "
+            "from the OSPAR portal and save the files there as ospar_<year>.csv."
         )
     frames = []
     for f in files:

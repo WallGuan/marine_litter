@@ -2,11 +2,7 @@
 
 Run from the repo root:  pytest -q
 """
-import importlib.util
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import pandas as pd
@@ -79,55 +75,6 @@ def test_lag_features_only_use_the_past():
     assert f.loc[2, "days_since_prev"] == 91
 
 
-# --------------------------------------------------------------------------
-# download script, against a fake local export form
-# --------------------------------------------------------------------------
-FORM_HTML = b"""<html><body>
-<form action="/survey/export" method="get">
-  <input type="hidden" name="_token" value="abc">
-  <select name="year"><option value="2019">2019</option><option value="2020">2020</option></select>
-  <select name="type"><option value="1km">1 km</option><option value="100m">100 m</option></select>
-  <button name="export" value="csv">Export CSV</button>
-</form></body></html>"""
-
-
-class _Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        q = parse_qs(urlparse(self.path).query)
-        if "export" in q:
-            assert q["_token"] == ["abc"] and q["type"] == ["100m"]
-            body = f'"RefNo","Survey ID"\n"1","{q["year"][0]}"\n'.encode()
-            ctype = "text/csv"
-        else:
-            body, ctype = FORM_HTML, "text/html"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *a):
-        pass
-
-
-def test_download_script_against_fake_form(tmp_path, monkeypatch):
-    spec = importlib.util.spec_from_file_location("dl", ROOT / "scripts" / "download_ospar.py")
-    dl = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(dl)
-
-    srv = HTTPServer(("127.0.0.1", 0), _Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    monkeypatch.setattr(dl, "EXPORT_PAGE", f"http://127.0.0.1:{srv.server_port}/survey/export")
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    try:
-        rc = dl.main(["--years", "2019-2020", "--out", str(tmp_path), "--sleep", "0"])
-    finally:
-        srv.shutdown()
-    assert rc == 0
-    saved = sorted(p.name for p in tmp_path.glob("*.csv"))
-    assert saved == ["ospar_2019.csv", "ospar_2020.csv"]
-    assert "2020" in (tmp_path / "ospar_2020.csv").read_text()
-
-
 def test_copied_duplicate_survey_is_dropped():
     raw = pd.DataFrame([
         _raw_row(1, "A", "01/01/2015", **{"Plastic: Bags [2]": 4, "Plastic: Food [6]": 9}),
@@ -140,3 +87,26 @@ def test_copied_duplicate_survey_is_dropped():
     assert log["copied_duplicate_surveys_dropped"] == 1
     assert sorted(clean["survey_id"].tolist()) == [1, 2, 4, 5, 6]
     assert len(items) == len(clean)
+
+
+def test_old_codes_merged_and_pieces_split():
+    rows = [
+        # 2012 survey teaches beach A its size split: 30 small, 70 medium, 0 large
+        _raw_row(1, "A", "01/04/2012", **{"Plastic: Plastic_small [117]": 30, "Plastic: Plastic_large [46]": 70}),
+        # 2005 survey uses the old form: 10 old pieces + 4 old large rope
+        _raw_row(2, "A", "01/04/2005", **{"Survey: Old_plastic_pieces [202]": 10, "Survey: Old_rope_large [201]": 4}),
+    ]
+    for r in rows:
+        r.setdefault("Plastic: Plastic_small [117]", "0")
+        r.setdefault("Plastic: Plastic_large [46]", "0")
+        r.setdefault("Plastic: Plastic_vlarge [47]", "0")
+        r.setdefault("Plastic: Rope [31]", "0")
+        r.setdefault("Survey: Old_plastic_pieces [202]", "0")
+        r.setdefault("Survey: Old_rope_large [201]", "0")
+    clean, items, cat, log = clean_surveys(pd.DataFrame(rows))
+    old = clean.index[clean["survey_id"] == 2][0]
+    assert items.loc[old, "plastic_rope"] == 4                       # 201 -> rope
+    assert items.loc[old, ["plastic_small", "plastic_large", "plastic_vlarge"]].tolist() == [3, 7, 0]
+    assert clean.loc[old, "total_items"] == 14                       # total unchanged
+    assert bool(clean.loc[old, "pieces_imputed"])
+    assert not any(c.startswith("item_") for c in items.columns)
