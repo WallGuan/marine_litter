@@ -16,13 +16,13 @@
 |---|---|
 | `notebooks/01_data_cleaning.ipynb` | Turns the raw CSVs into the 3 processed datasets (all cleaning code is in the notebook). **Run once.** |
 | `notebooks/02_exploratory_analysis.ipynb` | First analysis on the processed data (correlations, regression, k-means) |
-| `data/raw/` | The 20 yearly CSV files from OSPAR (not uploaded to GitHub, see below) |
+| `data/raw/` | The 20 yearly CSV files exactly as exported from OSPAR |
 | `data/processed/` | The 3 processed datasets made by notebook 01 |
 | `reports/figures/` | All plots, saved as PNG |
 
 ## How to run it
 
-1. **Get the data.** The last survey year in the database is 2020, so the data won't change. Download each year (2001-2020) manually from https://beachlitter.ospar.org/survey/export and save it as `data/raw/ospar_<year>.csv`.
+1. **The data is already in `data/raw/`.** The last survey year in the database is 2020, so the data won't change. We downloaded each year (2001-2020) manually from https://beachlitter.ospar.org/survey/export and saved it as `data/raw/ospar_<year>.csv`.
 2. **Install packages:** `pip install -r requirements.txt`
 3. **Run `notebooks/01_data_cleaning.ipynb` once** (Kernel → Restart & Run All). It writes the 3 datasets into `data/processed/`. Because the raw data are fixed, you never need to run it again.
 4. **Run `notebooks/02_exploratory_analysis.ipynb`** (and any later modelling notebooks). They only read `data/processed/`.
@@ -67,5 +67,5 @@ Note on item names: plastic pieces of all sizes are combined into one column, `p
 ## Next (Milestone 3)
 More exploratory plots, then better models (ridge/lasso, random forest, gradient boosting). Train on 2001-2014, tune on 2015-2016, test on 2017-2020, and check which regions, seasons and beach types are hardest to predict.
 
-## Note on privacy
-The raw OSPAR files contain volunteers' names and e-mails. `.gitignore` keeps `data/raw/` and `data/processed/` off GitHub, so anyone cloning the repo must download the CSVs into `data/raw/` and run notebook 01.
+## Note on the raw data
+The raw files are the public OSPAR exports, unchanged. They include the names and e-mails of the volunteers who entered each survey; notebook 01 drops these columns, so they are not in any processed dataset.
